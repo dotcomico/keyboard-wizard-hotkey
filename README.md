@@ -97,7 +97,9 @@ The log is `%APPDATA%\KeyboardWizard\kbwizard.log` (rotating, 1 MB x 2 backups).
 - **Read-only text:** nothing changes. The paste is ignored by the target, and the clipboard is still restored.
 - **Short delay.** Each conversion waits 0.25 s after pasting before restoring the clipboard (see design decisions below).
 - **Windows only.** Linux and macOS aren't supported: the hotkey, key injection, clipboard handling and language switch all use Win32 APIs. The conversion logic in `kbwizard/core/` has no OS calls, so a port would only need new adapters.
-- **English (US QWERTY) and Hebrew only** for now. The layout tables are keyed by physical scan code, so adding a language means adding a table.
+- **English (US QWERTY) and Hebrew only** for now. The layout tables are keyed by physical scan code, so adding a language means adding a table. Users on another Windows variant (e.g. Hebrew (Standard) or English (UK)) may see a few punctuation marks converted differently; letters are unaffected.
+
+Planned improvements, including automatic layout detection, are listed in [docs/roadmap.md](docs/roadmap.md).
 
 ## For developers
 
