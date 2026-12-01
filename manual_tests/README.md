@@ -104,9 +104,29 @@ With the app running, start it again from a second terminal:
 .\.venv\Scripts\python.exe -m kbwizard.main
 ```
 
-Expected: the second process exits immediately and silently (no second
-tray icon, no balloon). The log (`%APPDATA%\KeyboardWizard\kbwizard.log`)
-contains `Another Keyboard Wizard instance is already running; exiting.`
+Expected: the second process exits (no second tray icon, no balloon) and
+the **running** instance's window comes to the front, over the active app.
+The log (`%APPDATA%\KeyboardWizard\kbwizard.log`) contains
+`Another Keyboard Wizard instance is already running; exiting.`
+
+Repeat with `-m kbwizard.main --startup`: the second process exits and no
+window opens.
+
+## 7b. Status window
+
+1. Start the app without `--startup`. Expected: the window opens centred,
+   with a green "Keyboard Wizard is running" card once the hotkey is
+   registered, the three steps and the animated demo.
+2. Click **? Where is it?**: the tray guide replaces the how-to, the window
+   keeps its size, and the button reads **← Back**.
+3. Tick and untick **Start automatically when I sign in to Windows**: the
+   Run-key value appears and disappears, and the tray's **Run at startup**
+   tick follows. Toggle it in the tray menu instead: the window's box follows
+   within a fraction of a second.
+4. Close the window (X or **Close**): the app keeps running and test 1 still
+   works. Left-click the tray icon: the window reopens.
+5. With another app holding the hotkey (test 8), the card is red and names
+   the hotkey.
 
 ## 8. Hotkey already taken
 
@@ -156,13 +176,17 @@ documented UIPI limitation, not a bug.
 3. Repeat tests 1–3 with the exe.
 4. First launch (no `startup_default_applied` in `%APPDATA%\KeyboardWizard\config.json`):
    **Run at startup** is already ticked. Check `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`
-   (regedit) has `KeyboardWizard` = `"…\dist\KeyboardWizard.exe"`.
+   (regedit) has `KeyboardWizard` = `"…\dist\KeyboardWizard.exe" --startup`.
 5. Reboot / sign out and back in. Expected: the tray icon appears on its
-   own and test 1 works.
+   own, **no window opens**, and test 1 works. The log line reads
+   `starting at sign-in`.
+   Then copy the exe to another folder and run it from there: the Run-key
+   value now names the new path (the log says
+   `Updated the startup entry to launch this exe`).
 6. Untick **Run at startup**: the registry value is gone. Quit and start the
    exe again: it stays unticked (the first-launch default applies once).
 7. Dev variant: a source run never ticks it by itself; tick Run at startup and check the
-   value is `"…\.venv\Scripts\pythonw.exe" "…\kbwizard\main.py"`; after
+   value is `"…\.venv\Scripts\pythonw.exe" "…\kbwizard\main.py" --startup`; after
    sign-in the app starts with no console window.
 8. Remove the entry in Task Manager → Startup apps (or regedit) while the
    app is closed, then start it: the checkbox is unticked (the registry is

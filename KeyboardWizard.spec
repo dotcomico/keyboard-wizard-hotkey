@@ -50,9 +50,13 @@ a = Analysis(
     binaries=[],
     # `icon=` below only sets the .exe's file icon; the running tray loads
     # assets/icon.ico from sys._MEIPASS, so it must also be bundled as data.
-    # LICENSE and the notices are opened from the tray's About menu.
+    # LICENSE and the notices are opened from the tray's About menu; the logo,
+    # tray guide and demo animation are shown in the status window.
     datas=[
         ('assets/icon.ico', 'assets'),
+        ('assets/logo.png', 'assets'),
+        ('assets/tray-guide.png', 'assets'),
+        ('docs/demo.gif', 'docs'),
         ('LICENSE', '.'),
         ('THIRD_PARTY_NOTICES.txt', '.'),
     ],

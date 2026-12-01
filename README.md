@@ -23,10 +23,13 @@ The selection is replaced in place, and the window's input language switches to 
 ## Download and use
 
 1. Download the latest **KeyboardWizard** exe from [Releases](https://github.com/dotcomico/keyboard-wizard-hotkey/releases).
-2. Move it to a permanent folder (for example Documents) first: the app starts with Windows from where the exe is, so moving or deleting it later breaks the startup entry. Then run it. No installer and no admin rights needed. A blue "KW" keycap appears in the system tray (check the `^` overflow area).
+2. Move it to a permanent folder (for example Documents) first: the app starts with Windows from where the exe is, so moving or deleting it later breaks the startup entry. Then run it. No installer and no admin rights needed. A window confirms that Keyboard Wizard is running and shows how to use it, with a short demo; its **? Where is it?** page shows where the tray icon lives. Close the window and the app keeps running: a blue "KW" keycap in the system tray (check the `^` overflow area). Left-click the icon, or run the exe again, to reopen the window.
    - Windows SmartScreen may warn you because the exe isn't code-signed. Click **More info**, then **Run anyway**.
 3. In any app, select text you typed in the wrong layout and press **Ctrl+Alt+W**.
-4. The first launch turns on **Run at startup**, so it starts with Windows from now on. To turn that off, right-click the tray icon and untick **Run at startup**; it stays off.
+4. The first launch turns on **Run at startup**, so it starts with Windows from now on, silently in the tray. To turn that off, untick **Start automatically when I sign in to Windows** in the window, or **Run at startup** in the tray menu; it stays off.
+   - If you move the exe later, run it once from its new folder: it repoints the startup entry at itself.
+   - Upgrading: choose **Quit** in the old version's tray menu before running the new exe, then run the new one from its permanent folder. It takes over the startup entry.
+   - Some antivirus tools, Microsoft Defender included, can flag an unsigned PyInstaller exe as a false positive, quarantine it and remove its startup entry. If Keyboard Wizard stops starting with Windows, open it and tick the startup box again.
 
 A Hebrew quick-start, written to paste into a chat message next to the exe, is in [docs/quick-start-he.md](docs/quick-start-he.md).
 
@@ -62,9 +65,9 @@ Most layout-fixer tools watch every keystroke to guess when you've typed gibberi
 
 ## Configuration
 
-Right-click the tray icon to see the last status and the active hotkey, and for:
+Left-click the tray icon to open the Keyboard Wizard window (running state, how-to, where to find the icon, and the startup checkbox). Right-click it to see the last status and the active hotkey, and for:
 
-- **Run at startup**: adds or removes a `KeyboardWizard` value under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` (per-user, no admin rights). This is the same entry Task Manager's Startup apps tab shows. The exe turns it on at its first launch; running from source never does.
+- **Run at startup**: adds or removes a `KeyboardWizard` value under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` (per-user, no admin rights). It carries a `--startup` argument, so a sign-in launch stays silent in the tray. This is the same entry Task Manager's Startup apps tab shows. The exe turns it on at its first launch and, on every launch, repoints an existing entry at its own path; running from source never does either.
 - **Switch keyboard language after convert**: on by default.
 - **About**: the version, copyright and license summary, with **View license** and **Third-party notices**, which open the full texts in Notepad.
 - **Quit**.
@@ -129,7 +132,7 @@ Use `requirements.txt` instead if you only want to run the app from source.
 .\.venv\Scripts\python.exe -m kbwizard.main
 ```
 
-When started from source, **Run at startup** registers `pythonw.exe kbwizard\main.py` (no console window); the built exe registers itself.
+When started from source, **Run at startup** registers `pythonw.exe kbwizard\main.py --startup` (no console window); the built exe registers itself with `--startup`. Pass `--startup` by hand to start without opening the window.
 
 ### Tests
 
@@ -160,13 +163,13 @@ It rebuilds [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt) from the license 
 ```
 kbwizard/
   main.py      entry point: logging, single-instance mutex, DPI awareness, wiring
-  app/         application shell: per-press pipeline, settings, tray menu, startup entry, status messages
-  win32/       thin Win32 adapters: RegisterHotKey listener, SendInput, clipboard, input-language switch
+  app/         application shell: per-press pipeline, settings, tray menu, status window, startup entry, status messages
+  win32/       thin Win32 adapters: RegisterHotKey listener, SendInput, clipboard, input-language switch, second-launch show request
   core/        pure conversion logic: scan-code layout tables and the converter (no I/O, no Win32)
 tests/         unit tests, every OS call faked
 manual_tests/  live-desktop checklist and scripts
 tools/         layout cross-check against Windows, icon and logo generator, notices generator
-assets/        tray and exe icon, README logo, GitHub social preview (all from tools/make_icon.py)
+assets/        tray and exe icon, README logo, GitHub social preview (from tools/make_icon.py), window tray guide (from tools/make_tray_guide.py)
 ```
 
 Dependencies point one way: `app` > `win32` > `core`. The pure modules are what make most of the logic unit-testable.
