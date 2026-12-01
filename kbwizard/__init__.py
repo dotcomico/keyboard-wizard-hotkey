@@ -5,7 +5,7 @@ settings, tray), ``win32`` (thin Win32 adapters) and ``core`` (pure
 conversion logic). ``main`` is the entry point.
 """
 
-__version__ = "1.0.0"
+__version__ = "1.1.0"
 
 #: Names the %APPDATA% folder, Run-key value, tray icon and mutex.
 #: Changing it orphans existing settings and startup entries.

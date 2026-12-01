@@ -7,7 +7,10 @@ import winreg
 from pathlib import Path
 from unittest.mock import MagicMock
 
+import pytest
+
 from kbwizard.app import startup
+from kbwizard.app.config import Config
 
 
 def test_dev_mode_uses_pythonw_beside_interpreter_when_present(monkeypatch, tmp_path):
@@ -19,7 +22,7 @@ def test_dev_mode_uses_pythonw_beside_interpreter_when_present(monkeypatch, tmp_
 
     cmd = startup._launch_cmd()
 
-    assert cmd == f'"{tmp_path / "pythonw.exe"}" "C:\\repo\\kbwizard\\main.py"'
+    assert cmd == f'"{tmp_path / "pythonw.exe"}" "C:\\repo\\kbwizard\\main.py" --startup'
 
 
 def test_dev_mode_falls_back_to_interpreter_without_pythonw(monkeypatch, tmp_path):
@@ -30,7 +33,7 @@ def test_dev_mode_falls_back_to_interpreter_without_pythonw(monkeypatch, tmp_pat
 
     cmd = startup._launch_cmd()
 
-    assert cmd == f'"{tmp_path / "python.exe"}" "C:\\repo\\kbwizard\\main.py"'
+    assert cmd == f'"{tmp_path / "python.exe"}" "C:\\repo\\kbwizard\\main.py" --startup'
 
 
 def test_dev_mode_script_is_this_packages_main():
@@ -40,13 +43,13 @@ def test_dev_mode_script_is_this_packages_main():
     assert startup._MAIN_SCRIPT.exists()
 
 
-def test_frozen_mode_uses_exe_path_only(monkeypatch):
+def test_frozen_mode_uses_exe_path_and_startup_flag(monkeypatch):
     monkeypatch.setattr(sys, "frozen", True, raising=False)
     monkeypatch.setattr(sys, "executable", r"C:\Apps\KeyboardWizard.exe")
 
     cmd = startup._launch_cmd()
 
-    assert cmd == r'"C:\Apps\KeyboardWizard.exe"'
+    assert cmd == r'"C:\Apps\KeyboardWizard.exe" --startup'
 
 
 def test_frozen_mode_quotes_path_with_spaces(monkeypatch):
@@ -55,7 +58,7 @@ def test_frozen_mode_quotes_path_with_spaces(monkeypatch):
 
     cmd = startup._launch_cmd()
 
-    assert cmd == r'"C:\Users\Example User\KeyboardWizard.exe"'
+    assert cmd == r'"C:\Users\Example User\KeyboardWizard.exe" --startup'
     # Frozen build must not pass a script path alongside sys.executable.
     assert cmd.count('"') == 2
 
@@ -72,7 +75,7 @@ def test_dev_mode_quotes_both_paths_with_spaces(monkeypatch):
 
     assert cmd == (
         r'"C:\Program Files\Python314\python.exe" '
-        r'"C:\Vs Projects\keyboard-wizard-hotkey\kbwizard\main.py"'
+        r'"C:\Vs Projects\keyboard-wizard-hotkey\kbwizard\main.py" --startup'
     )
 
 
@@ -139,3 +142,83 @@ def test_is_enabled_false_on_generic_os_error(monkeypatch):
     monkeypatch.setattr(winreg, "OpenKey", MagicMock(side_effect=OSError))
 
     assert startup.is_enabled() is False
+
+
+def test_launched_at_startup_reads_the_flag(monkeypatch):
+    monkeypatch.setattr(sys, "argv", ["KeyboardWizard.exe", "--startup"])
+    assert startup.launched_at_startup() is True
+    monkeypatch.setattr(sys, "argv", ["KeyboardWizard.exe"])
+    assert startup.launched_at_startup() is False
+
+
+NEW_CMD = r'"C:\new\KeyboardWizard.exe" --startup'
+
+
+@pytest.fixture
+def run_key(monkeypatch):
+    """Fake Run key: ``state["value"]`` is the stored command, None when absent."""
+    state: dict[str, str | None] = {"value": None}
+
+    def query(_key, _name):
+        if state["value"] is None:
+            raise FileNotFoundError
+        return state["value"], winreg.REG_SZ
+
+    def set_value(_key, _name, _reserved, _type, value):
+        state["value"] = value
+
+    def delete(_key, _name):
+        state["value"] = None
+
+    mock_open = MagicMock()
+    mock_open.return_value.__enter__.return_value = MagicMock()
+    monkeypatch.setattr(winreg, "OpenKey", mock_open)
+    monkeypatch.setattr(winreg, "QueryValueEx", query)
+    monkeypatch.setattr(winreg, "SetValueEx", set_value)
+    monkeypatch.setattr(winreg, "DeleteValue", delete)
+    monkeypatch.setattr(startup, "_launch_cmd", lambda: NEW_CMD)
+    return state
+
+
+def test_refresh_rewrites_an_entry_for_a_moved_exe(run_key):
+    run_key["value"] = r'"C:\old\KeyboardWizard.exe"'
+
+    assert startup.refresh() is True
+    assert run_key["value"] == NEW_CMD
+
+
+def test_refresh_leaves_a_current_entry_alone(run_key):
+    run_key["value"] = NEW_CMD
+
+    assert startup.refresh() is False
+
+
+def test_refresh_never_creates_a_missing_entry(run_key):
+    # A missing entry means the user, or another tool, turned the feature off.
+    assert startup.refresh() is False
+    assert run_key["value"] is None
+
+
+@pytest.fixture
+def config(tmp_path, monkeypatch):
+    path = tmp_path / "KeyboardWizard" / "config.json"
+    monkeypatch.setattr(Config, "config_path", staticmethod(lambda: path))
+    return Config.load()
+
+
+def test_set_run_at_startup_writes_registry_and_settings(run_key, config):
+    startup.set_run_at_startup(config, True)
+    assert run_key["value"] == NEW_CMD
+    assert Config.load().run_at_startup is True
+
+    startup.set_run_at_startup(config, False)
+    assert run_key["value"] is None
+    assert Config.load().run_at_startup is False
+
+
+def test_set_run_at_startup_keeps_settings_on_registry_error(config, monkeypatch):
+    monkeypatch.setattr(startup, "enable", MagicMock(side_effect=OSError))
+
+    with pytest.raises(OSError):
+        startup.set_run_at_startup(config, True)
+    assert config.run_at_startup is False

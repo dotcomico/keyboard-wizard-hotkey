@@ -1,9 +1,10 @@
-"""Entry point: single-instance guard, logging, and wiring of the tray and hotkey.
+"""Entry point: single-instance guard, logging, and wiring of the window, tray and hotkey.
 
-Threads: the main thread runs the pystray loop; pystray's setup thread
-starts the hotkey once the icon is visible; the hotkey listener runs its
-own message loop; each press is handled on a worker thread; the clipboard
-watcher polls on its own thread.
+Threads: the main thread runs the status window's Tk loop; pystray runs
+detached on its own thread, and its setup thread starts the hotkey once
+the icon is visible; the hotkey listener runs its own message loop; each
+press is handled on a worker thread; the clipboard watcher polls on its
+own thread; a show-request thread waits for a second launch.
 """
 
 from __future__ import annotations
@@ -26,7 +27,13 @@ from kbwizard.app import startup  # noqa: E402
 from kbwizard.app.config import Config, app_dir  # noqa: E402
 from kbwizard.app.controller import HotkeyController  # noqa: E402
 from kbwizard.app.status import Status  # noqa: E402
+from kbwizard.app.status_window import (  # noqa: E402
+    UNEXPECTED_PROBLEM,
+    StatusWindow,
+    problem_for_unavailable_hotkey,
+)
 from kbwizard.app.tray import TrayApp  # noqa: E402
+from kbwizard.win32 import show_request  # noqa: E402
 from kbwizard.win32.hotkey import HotkeyUnavailable, format_hotkey  # noqa: E402
 
 logger = logging.getLogger("kbwizard")
@@ -116,53 +123,95 @@ def _enable_startup_on_first_run(config: Config) -> None:
 
 
 def _sync_startup_flag(config: Config) -> None:
-    """Sync ``config.run_at_startup`` with the Run key, which Task Manager can change."""
+    """Sync ``config.run_at_startup`` with the Run key, which other tools can remove."""
     actual = startup.is_enabled()
     if config.run_at_startup != actual:
+        logger.info("Run at startup is %s in the registry; updating settings", actual)
         config.run_at_startup = actual
         config.save()
+
+
+def _refresh_startup_command() -> None:
+    """Repoint an existing startup entry at this exe, e.g. after the exe was moved.
+
+    Source runs are skipped so a development interpreter never replaces the
+    exe's entry.
+    """
+    if not getattr(sys, "frozen", False):
+        return
+    try:
+        if startup.refresh():
+            logger.info("Updated the startup entry to launch this exe")
+    except OSError:
+        logger.exception("Could not update the startup entry")
+
+
+def _hand_off_to_running_instance(silent: bool) -> None:
+    """Ask the instance that is already running to show its window, unless ``silent``."""
+    logger.info("Another %s instance is already running; exiting.", APP_DISPLAY_NAME)
+    if not silent and not show_request.request_show():
+        logger.warning("The running instance did not accept the show-window request")
 
 
 def main() -> None:
     """Run the app until Quit is chosen from the tray menu."""
     _setup_logging()
     _log_uncaught_exceptions()
+    # A sign-in launch starts silently in the tray; any other launch opens the window.
+    silent = startup.launched_at_startup()
     if not _acquire_single_instance():
-        logger.info("Another %s instance is already running; exiting.", APP_DISPLAY_NAME)
+        _hand_off_to_running_instance(silent)
         return
     _set_dpi_aware()
 
     config = Config.load()
     _enable_startup_on_first_run(config)
     _sync_startup_flag(config)
+    _refresh_startup_command()
     logger.info(
-        "%s %s starting (config: %s)", APP_DISPLAY_NAME, __version__, Config.config_path()
+        "%s %s starting%s (config: %s)",
+        APP_DISPLAY_NAME, __version__, " at sign-in" if silent else "", Config.config_path(),
     )
 
-    # One shared Config, so a tray toggle applies on the next press. The tray
-    # needs the controller's validated hotkey for its title, so the controller
-    # is built first with a late-bound status callback.
+    # One shared Config, so a tray or window toggle applies everywhere. The
+    # tray and window need the controller's validated hotkey, so the
+    # controller is built first; it and the window reach the tray through
+    # late-bound callbacks.
     hotkey = HotkeyController(config, on_status=lambda status: tray.on_status(status))
-    tray = TrayApp(
-        config,
-        hotkey_label=format_hotkey(hotkey.hotkey),
-        on_quit=lambda: logger.info("Quit selected from the tray menu"),
-    )
+    hotkey_label = format_hotkey(hotkey.hotkey)
+    window = StatusWindow(config, hotkey_label, on_startup_changed=lambda: tray.refresh_menu())
+
+    def on_quit() -> None:
+        logger.info("Quit selected from the tray menu")
+        window.request_quit()
+
+    tray = TrayApp(config, hotkey_label=hotkey_label, on_open=window.show, on_quit=on_quit)
+    try:
+        show_request.listen(window.show)
+    except OSError:
+        logger.exception("Could not listen for show-window requests")
 
     def on_ready() -> None:
         try:
             hotkey.start()
+            window.set_running()
         except HotkeyUnavailable:
             logger.warning("Hotkey %s is already registered by another app", hotkey.hotkey)
             tray.on_status(Status.HOTKEY_UNAVAILABLE)
+            window.set_problem(*problem_for_unavailable_hotkey(hotkey_label))
         except Exception:
             # Unexpected failure; the status tells the user to check the log.
             logger.exception("Could not start the hotkey")
             tray.on_status(Status.CONVERT_FAILED)
+            window.set_problem(*UNEXPECTED_PROBLEM)
+        if not silent:
+            window.show()
 
+    tray.start(on_ready=on_ready)
     try:
-        tray.run(on_ready=on_ready)
+        window.run()
     finally:
+        tray.stop()
         hotkey.stop()
         logger.info("%s stopped", APP_DISPLAY_NAME)
 

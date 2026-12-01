@@ -7,7 +7,7 @@ from kbwizard.app.status import Status
 
 
 def test_icon_file_exists_in_dev_layout():
-    assert tray._ICON_PATH.exists()
+    assert tray.ICON_PATH.exists()
 
 
 def test_status_texts_do_not_hard_code_a_hotkey():
@@ -16,5 +16,5 @@ def test_status_texts_do_not_hard_code_a_hotkey():
 
 
 def test_license_files_exist_in_dev_layout():
-    assert tray._LICENSE_PATH.exists()
-    assert tray._NOTICES_PATH.exists()
+    assert tray.LICENSE_PATH.exists()
+    assert tray.NOTICES_PATH.exists()

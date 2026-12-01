@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import logging
 import subprocess
-import sys
 from pathlib import Path
 from typing import Callable
 
@@ -15,32 +14,17 @@ from kbwizard import APP_COPYRIGHT, APP_DISPLAY_NAME, APP_NAME, __version__
 from kbwizard.app import startup
 from kbwizard.app.config import Config
 from kbwizard.app.icon_render import render_supersampled
+from kbwizard.app.resources import ICON_PATH, LICENSE_PATH, NOTICES_PATH
 from kbwizard.app.status import NOTIFIES, Status
 
 logger = logging.getLogger(__name__)
-
-
-def _resource_dir() -> Path:
-    """Return the directory that holds ``assets/``, ``LICENSE`` and ``THIRD_PARTY_NOTICES.txt``.
-
-    A PyInstaller one-file build extracts bundled data under ``sys._MEIPASS``.
-    """
-    if getattr(sys, "frozen", False):
-        return Path(getattr(sys, "_MEIPASS"))
-    # kbwizard/app/tray.py -> project root
-    return Path(__file__).resolve().parents[2]
-
-
-_ICON_PATH = _resource_dir() / "assets" / "icon.ico"
-_LICENSE_PATH = _resource_dir() / "LICENSE"
-_NOTICES_PATH = _resource_dir() / "THIRD_PARTY_NOTICES.txt"
 
 _LICENSE_SUMMARY = "Free for personal use. Not for sale."
 
 
 def _load_icon() -> Image.Image:
-    if _ICON_PATH.exists():
-        return Image.open(_ICON_PATH)
+    if ICON_PATH.exists():
+        return Image.open(ICON_PATH)
     logger.info("assets/icon.ico not found; using a generated placeholder icon")
     return _fallback_icon()
 
@@ -74,12 +58,14 @@ class TrayApp:
         self,
         config: Config,
         hotkey_label: str,
+        on_open: Callable[[], None] | None = None,
         on_quit: Callable[[], None] | None = None,
     ) -> None:
         #: Shared with HotkeyController, so a toggle applies on the next press.
         self._config = config
         #: Statuses are hotkey-free, so the tooltip and balloons name the hotkey here.
         self._title = f"{APP_DISPLAY_NAME} ({hotkey_label})"
+        self._on_open = on_open or (lambda: None)
         self._on_quit = on_quit or (lambda: None)
         self._status = "Starting…"
         #: pystray can't notify or retitle before the icon is shown, so an
@@ -90,6 +76,11 @@ class TrayApp:
             icon=_load_icon(),
             title=self._title,
             menu=pystray.Menu(
+                # The default item also runs on a left click on the icon.
+                pystray.MenuItem(
+                    f"Open {APP_DISPLAY_NAME}", lambda icon, item: self._on_open(), default=True
+                ),
+                pystray.Menu.SEPARATOR,
                 pystray.MenuItem(lambda item: self._status, None, enabled=False),
                 pystray.MenuItem(f"Hotkey: {hotkey_label}", None, enabled=False),
                 pystray.Menu.SEPARATOR,
@@ -116,9 +107,9 @@ class TrayApp:
             pystray.MenuItem(APP_COPYRIGHT, None, enabled=False),
             pystray.MenuItem(_LICENSE_SUMMARY, None, enabled=False),
             pystray.Menu.SEPARATOR,
-            pystray.MenuItem("View license", lambda icon, item: self._open_text(_LICENSE_PATH)),
+            pystray.MenuItem("View license", lambda icon, item: self._open_text(LICENSE_PATH)),
             pystray.MenuItem(
-                "Third-party notices", lambda icon, item: self._open_text(_NOTICES_PATH)
+                "Third-party notices", lambda icon, item: self._open_text(NOTICES_PATH)
             ),
         )
 
@@ -148,11 +139,22 @@ class TrayApp:
             # A tray failure must not take down the worker; the conversion already happened.
             logger.exception("Failed to update the tray for status %s", status.name)
 
-    def run(self, on_ready: Callable[[], None] | None = None) -> None:
-        """Show the icon and block until Quit. Must run on the main thread.
+    def refresh_menu(self) -> None:
+        """Redraw the menu's ticks after a setting changed outside the tray."""
+        if not self._visible:
+            return
+        try:
+            self._icon.update_menu()
+        except Exception:
+            logger.exception("Failed to refresh the tray menu")
 
-        ``on_ready`` runs on pystray's setup thread once the icon is visible, so
-        the first status can already show a balloon.
+    def start(self, on_ready: Callable[[], None] | None = None) -> None:
+        """Show the icon on pystray's own background thread and return immediately.
+
+        The main thread stays free for the status window's Tk loop, which
+        aborts the process if it runs anywhere else. ``on_ready`` runs on
+        pystray's setup thread once the icon is visible, so the first status
+        can already show a balloon.
         """
 
         def _setup(icon: pystray.Icon) -> None:
@@ -163,10 +165,10 @@ class TrayApp:
             if on_ready is not None:
                 on_ready()
 
-        self._icon.run(setup=_setup)
+        self._icon.run_detached(setup=_setup)
 
     def stop(self) -> None:
-        """Hide the icon and unblock ``run()``; safe from any thread and more than once."""
+        """Hide the icon and end its thread; safe from any thread and more than once."""
         self._visible = False
         self._icon.stop()
 
@@ -184,16 +186,11 @@ class TrayApp:
         is left unchanged. ``update_menu()`` is required because pystray's
         Windows backend only re-evaluates ``checked`` there.
         """
-        new_value = not self._config.run_at_startup
         try:
-            startup.enable() if new_value else startup.disable()
+            startup.set_run_at_startup(self._config, not self._config.run_at_startup)
         except OSError:
             logger.exception("Failed to update the Windows startup registry entry")
             self._icon.notify("Could not update startup setting", self._title)
-            self._icon.update_menu()
-            return
-        self._config.run_at_startup = new_value
-        self._config.save()
         self._icon.update_menu()
 
     def _handle_toggle_switch_layout(
